@@ -1,0 +1,82 @@
+image: docker:24
+
+services:
+  - docker:24-dind
+
+variables:
+  IMAGE_REPOSITORY: myapp
+  IMAGE_TAG: $CI_COMMIT_SHORT_SHA
+  IMAGE_NAME: $ACR_NAME.azurecr.io/myapp
+
+stages:
+  - build
+  - test
+  - push
+  - deploy
+  - cleanup
+
+before_script:
+  # Install Azure CLI
+  - apk add --no-cache curl bash python3 py3-pip
+  - pip install azure-cli
+
+  # Login to Azure using Service Principal
+  - az login --service-principal -u $AZURE_CLIENT_ID -p $AZURE_CLIENT_SECRET --tenant $AZURE_TENANT_ID
+  - az account set --subscription $AZURE_SUBSCRIPTION_ID
+
+
+build:
+  stage: build
+  script:
+    - echo "Building Docker image..."
+    - docker build -t $IMAGE_NAME:$IMAGE_TAG .
+
+test:
+  stage: test
+  script:
+    - echo "Running tests..."
+    # replace with real tests
+    # npm test OR pytest
+
+
+push:
+  stage: push
+  script:
+    - echo "Logging into ACR..."
+    - az acr login --name $ACR_NAME
+
+    - echo "Pushing image..."
+    - docker push $IMAGE_NAME:$IMAGE_TAG
+
+
+deploy:
+  stage: deploy
+  script:
+    - echo "Deploying to Azure Container Apps..."
+    - az containerapp update \
+        --name $CONTAINER_APP_NAME \
+        --resource-group $RESOURCE_GROUP \
+        --image $IMAGE_NAME:$IMAGE_TAG
+  only:
+    - main
+
+
+cleanup:
+  stage: cleanup
+  script:
+    - echo "Cleaning old images..."
+    - |
+      for tag in $(az acr repository show-tags \
+        --name $ACR_NAME \
+        --repository myapp \
+        --output tsv); do
+
+        if [ "$tag" != "$IMAGE_TAG" ]; then
+          az acr repository delete \
+            --name $ACR_NAME \
+            --image myapp:$tag \
+            --yes
+        fi
+      done
+  only:
+    - main
